@@ -5,6 +5,11 @@
 #include <ctime>
 #include <functional>
 
+/*
+    Variables For Here
+*/
+static std::string buildNumber = "0.2.2";
+
 // ---------------------------------------------------------------------------
 // Minimal JSON helpers — handles the specific shapes Jellyfin returns.
 // Not a general parser: no unicode escapes, no deeply nested look-ahead.
@@ -120,15 +125,24 @@ static std::string makeDeviceId() {
 
 JellyfinClient::JellyfinClient() : deviceId_(makeDeviceId()) {}
 
+/*
+    This is a thing that broke in JellyFin 12!
+    https://gist.github.com/nielsvanvelzen/ea047d9028f676185832e51ffaf12a6f
+*/
 void JellyfinClient::applyAuthHeader() {
     char buf[512];
     snprintf(buf, sizeof(buf),
              "MediaBrowser Client=\"3DSFin\", Device=\"Nintendo 3DS\","
              " DeviceId=\"%s\", Version=\"0.2.0\", Token=\"%s\"",
              deviceId_.c_str(), accessToken_.c_str());
-    http_.setHeader("X-Emby-Authorization", buf);
+    http_.setHeader("Authorization", buf); /* It is no longer X-Emby-Authorization, it is Authorization! Fixed it in the authenticate method also! */
 }
 
+/*
+    This is the entry point to something that broke in JellyFin 12! This seems
+    to work fine! I just need to figure out the proper rhythm!
+    https://gist.github.com/nielsvanvelzen/ea047d9028f676185832e51ffaf12a6f
+*/
 bool JellyfinClient::connect(const std::string& serverUrl) {
     serverUrl_ = serverUrl;
     while (!serverUrl_.empty() && serverUrl_.back() == '/')
@@ -138,18 +152,30 @@ bool JellyfinClient::connect(const std::string& serverUrl) {
 
     // Probe /System/Info/Public — no auth required
     auto resp = http_.get("/System/Info/Public");
+
+    FILE* f = fopen("/3ds/3dsfin/auth_debug_connect.txt", "w"); 
+    if (f) {
+        fprintf(f, "status: %d\nbody:\n%s\n", resp.status, resp.body.c_str());
+        fclose(f);
+    }
+
     return resp.ok();
 }
 
+/*
+    This is a thing that broke in JellyFin 12!
+    https://gist.github.com/nielsvanvelzen/ea047d9028f676185832e51ffaf12a6f
+*/
 bool JellyfinClient::authenticate(const std::string& username,
                                    const std::string& password) {
-    // Auth header without token for the login request
+    
     char authHdr[256];
     snprintf(authHdr, sizeof(authHdr),
              "MediaBrowser Client=\"3DSFin\", Device=\"Nintendo 3DS\","
-             " DeviceId=\"%s\", Version=\"0.2.0\"",
-             deviceId_.c_str());
-    http_.setHeader("X-Emby-Authorization", authHdr);
+             " DeviceId=\"%s\", Version=\"%s\"",
+             deviceId_.c_str(), buildNumber.c_str());
+    
+    http_.setHeader("Authorization", authHdr); /* It is no longer X-Emby-Authorization, this is the only thing that broke here! */
 
     char body[512];
     snprintf(body, sizeof(body),
@@ -158,6 +184,7 @@ bool JellyfinClient::authenticate(const std::string& username,
 
     auto resp = http_.post("/Users/AuthenticateByName", body);
     lastStatus_ = resp.status;
+    
     if (!resp.ok()) return false;
 
     accessToken_ = jStr(resp.body, "AccessToken");
